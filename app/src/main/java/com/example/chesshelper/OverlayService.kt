@@ -20,6 +20,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -36,6 +38,8 @@ class OverlayService : Service() {
     private var last: Bitmap? = null
     private var lastTime = 0L
     private var wantFrame = false
+    private var capW = 0
+    private var capH = 0
     private val board = BoardReader()
     private val handler = Handler(Looper.getMainLooper())
 
@@ -73,12 +77,19 @@ class OverlayService : Service() {
         val mp = mpm.getMediaProjection(code, data)
         mp.registerCallback(object : MediaProjection.Callback() {}, handler)
         projection = mp
-        val m = resources.displayMetrics
-        val w = m.widthPixels
-        val h = m.heightPixels
+
+        val dm = DisplayMetrics()
+        val dsp = (getSystemService(DISPLAY_SERVICE) as DisplayManager)
+            .getDisplay(Display.DEFAULT_DISPLAY)
+        dsp.getRealMetrics(dm)
+        val w = dm.widthPixels
+        val h = dm.heightPixels
+        capW = w
+        capH = h
+
         val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
         vd = mp.createVirtualDisplay(
-            "chess", w, h, m.densityDpi,
+            "chess", w, h, dm.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             r.surface, null, handler
         )
@@ -171,9 +182,8 @@ class OverlayService : Service() {
             tv.text = "♞ ما كاينش صورة"
             return
         }
-        val w = resources.displayMetrics.widthPixels
-        if (!board.findBoard(b, w)) {
-            tv.text = "❌ ما لقيتش الرقعة"
+        if (!board.findBoard(b, capW)) {
+            tv.text = "❌ ما لقيتش الرقعة\nصورة: ${b.width}x${b.height}\nشاشة: ${capW}x${capH}"
             return
         }
         if (!board.learned) {
