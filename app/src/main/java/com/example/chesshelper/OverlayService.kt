@@ -9,6 +9,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -21,6 +22,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
 import kotlin.math.abs
@@ -33,6 +35,8 @@ class OverlayService : Service() {
     private var vd: VirtualDisplay? = null
     private var last: Bitmap? = null
     private var lastTime = 0L
+    private var wantFrame = false
+    private val board = BoardReader()
     private val handler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -82,8 +86,9 @@ class OverlayService : Service() {
             val img = rd.acquireLatestImage()
             if (img != null) {
                 val now = SystemClock.uptimeMillis()
-                if (now - lastTime > 500) {
+                if (now - lastTime > 500 || wantFrame) {
                     lastTime = now
+                    wantFrame = false
                     val p = img.planes[0]
                     val pad = p.rowStride - p.pixelStride * w
                     val bmp = Bitmap.createBitmap(w + pad / p.pixelStride, h, Bitmap.Config.ARGB_8888)
@@ -148,8 +153,38 @@ class OverlayService : Service() {
     }
 
     private fun onTap(tv: TextView) {
+        tv.visibility = View.INVISIBLE
+        wantFrame = true
+        handler.postDelayed({
+            showResult(tv)
+            tv.visibility = View.VISIBLE
+        }, 800)
+    }
+
+    private fun showResult(tv: TextView) {
+        tv.textSize = 20f
+        tv.typeface = Typeface.MONOSPACE
         val b = last
-        tv.text = if (b != null) "📸 تصور ✅ ${b.height}px" else "♞ ما كاينش صورة"
+        if (b == null) {
+            tv.text = "♞ ما كاينش صورة"
+            return
+        }
+        val w = resources.displayMetrics.widthPixels
+        if (!board.findBoard(b, w)) {
+            tv.text = "❌ ما لقيتش الرقعة"
+            return
+        }
+        if (!board.learned) {
+            tv.text = if (board.learn(b)) {
+                "✅ تعلمت القطع\nاضغط باش نقرا الرقعة"
+            } else {
+                "❌ ما قدرتش نتعلم\nالرقعة خاصها تكون فـ الوضعية الأولى"
+            }
+        } else {
+            tv.text = board.grid(b).joinToString("\n") { row ->
+                row.toCharArray().joinToString(" ")
+            }
+        }
     }
 
     override fun onDestroy() {
