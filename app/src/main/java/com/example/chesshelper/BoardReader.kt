@@ -22,22 +22,32 @@ class BoardReader {
     private fun lum(p: Int): Float =
         0.3f * Color.red(p) + 0.59f * Color.green(p) + 0.11f * Color.blue(p)
 
+    private fun looksLikeRow(b: Bitmap, y: Int): Boolean {
+        if (y >= b.height) return false
+        val l = FloatArray(8)
+        for (c in 0 until 8) {
+            val x = c * sq + sq - 12
+            if (x >= b.width) return false
+            l[c] = lum(b.getPixel(x, y))
+            if (l[c] < 110f || l[c] > 240f) return false
+        }
+        var diff = 0
+        for (c in 0 until 7) {
+            if (abs(l[c] - l[c + 1]) > 30f) diff++
+        }
+        return diff >= 5
+    }
+
     fun findBoard(b: Bitmap, w: Int): Boolean {
         sq = w / 8
-        val x1 = sq + 4
-        val x2 = 2 * sq + 4
-        val need = sq - 4
-        var run = 0
-        for (y in 0 until b.height) {
-            if (dist(b.getPixel(x1, y), b.getPixel(x2, y)) > 40) {
-                run++
-                if (run >= need) {
-                    top = y - need + 1
-                    return top + 8 * sq <= b.height
-                }
-            } else {
-                run = 0
+        val maxY = b.height - 8 * sq
+        var y = 0
+        while (y <= maxY) {
+            if (looksLikeRow(b, y) && looksLikeRow(b, y + sq / 2)) {
+                top = y
+                return true
             }
+            y++
         }
         return false
     }
@@ -77,6 +87,11 @@ class BoardReader {
     }
 
     fun learn(b: Bitmap): Boolean {
+        for (r in 2..5) {
+            for (c in 0 until 8) {
+                if (read(b, r, c).cover > 0.12f) return false
+            }
+        }
         val start = arrayOf("rnbqkbnr", "pppppppp", "", "", "", "", "PPPPPPPP", "RNBQKBNR")
         val sum = HashMap<Char, FloatArray>()
         val cnt = HashMap<Char, Int>()
