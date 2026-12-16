@@ -7,8 +7,13 @@ import kotlin.math.abs
 class BoardReader {
     private val G = 10
     private var templates: Map<Char, FloatArray>? = null
-    private var top = 0
-    private var sq = 0
+
+    var top = 0
+        private set
+    var sq = 0
+        private set
+    var flipped = false
+        private set
 
     val learned: Boolean get() = templates != null
 
@@ -92,7 +97,14 @@ class BoardReader {
                 if (read(b, r, c).cover > 0.12f) return false
             }
         }
-        val start = arrayOf("rnbqkbnr", "pppppppp", "", "", "", "", "PPPPPPPP", "RNBQKBNR")
+        val bottom = read(b, 7, 0)
+        if (bottom.cover < 0.18f) return false
+        flipped = bottom.lum <= 125f
+        val start = if (!flipped) {
+            arrayOf("rnbqkbnr", "pppppppp", "", "", "", "", "PPPPPPPP", "RNBQKBNR")
+        } else {
+            arrayOf("RNBKQBNR", "PPPPPPPP", "", "", "", "", "pppppppp", "rnbkqbnr")
+        }
         val sum = HashMap<Char, FloatArray>()
         val cnt = HashMap<Char, Int>()
         for (r in listOf(0, 1, 6, 7)) {
