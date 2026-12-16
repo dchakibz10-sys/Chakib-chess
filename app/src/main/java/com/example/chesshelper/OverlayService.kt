@@ -9,6 +9,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -32,12 +33,14 @@ import kotlin.math.abs
 class OverlayService : Service() {
     private var wm: WindowManager? = null
     private var view: TextView? = null
+    private var hint: HintView? = null
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var vd: VirtualDisplay? = null
     private var last: Bitmap? = null
     private var lastTime = 0L
     private var wantFrame = false
+    private var busy = false
     private var capW = 0
     private var capH = 0
     private val board = BoardReader()
@@ -115,9 +118,29 @@ class OverlayService : Service() {
 
     private fun showOverlay() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
+
+        val hv = HintView(this)
+        val hp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        hp.gravity = Gravity.TOP or Gravity.START
+        if (Build.VERSION.SDK_INT >= 28) {
+            hp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        wm?.addView(hv, hp)
+        hint = hv
+
         val tv = TextView(this)
         tv.text = "♞ اضغط عليا"
-        tv.textSize = 22f
+        tv.textSize = 18f
         tv.setTextColor(Color.WHITE)
         tv.setBackgroundColor(Color.parseColor("#CC1B5E20"))
         tv.setPadding(40, 24, 40, 24)
@@ -166,49 +189,93 @@ class OverlayService : Service() {
     }
 
     private fun onTap(tv: TextView) {
+        if (busy) return
+        busy = true
         tv.visibility = View.INVISIBLE
+        hint?.visibility = View.INVISIBLE
         wantFrame = true
-        handler.postDelayed(Runnable {
-            showResult(tv)
-            tv.visibility = View.VISIBLE
-        }, 800L)
+        handler.postDelayed(Runnable { process(tv) }, 800L)
     }
 
-    private fun showResult(tv: TextView) {
-        tv.textSize = 20f
-        tv.typeface = Typeface.MONOSPACE
+    private fun process(tv: TextView) {
+        tv.visibility = View.VISIBLE
+        hint?.visibility = View.VISIBLE
+        tv.typeface = Typeface.DEFAULT
+        tv.textSize = 18f
         val b = last
         if (b == null) {
             tv.text = "♞ ما كاينش صورة"
+            busy = false
             return
         }
         if (!board.findBoard(b, capW)) {
+            hint?.clear()
             tv.text = "❌ ما لقيتش الرقعة\nصورة: ${b.width}x${b.height}\nشاشة: ${capW}x${capH}"
+            busy = false
             return
         }
+        var prefix = ""
         if (!board.learned) {
-            val ok = board.learn(b)
-            if (ok) {
-                tv.text = "✅ تعلمت القطع\nاضغط باش نقرا الرقعة"
-            } else {
+            if (!board.learn(b)) {
+                hint?.clear()
                 tv.text = "❌ ما قدرتش نتعلم\nالرقعة خاصها تكون فـ الوضعية الأولى"
+                busy = false
+                return
             }
-        } else {
-            val rows = board.grid(b)
-            val sb = StringBuilder()
-            for (row in rows) {
-                for (ch in row) {
-                    sb.append(ch).append(' ')
-                }
-                sb.append('\n')
-            }
-            tv.text = sb.toString().trim()
+            prefix = "✅ تعلمت القطع\n"
         }
+        val rows = board.grid(b)
+        val flipped = board.flipped
+        val top = board.top.toFloat()
+        val sqf = board.sq.toFloat()
+        val frames = ArrayList<RectF>()
+        for (r in 0 until 8) {
+            for (c in 0 until 8) {
+                if (rows[r][c] != '.') {
+                    frames.add(
+                        RectF(
+                            c * sqf + 4f, top + r * sqf + 4f,
+                            (c + 1) * sqf - 4f, top + (r + 1) * sqf - 4f
+                        )
+                    )
+                }
+            }
+        }
+        hint?.setData(frames, null, null)
+        tv.text = prefix + "⏳ كنفكر..."
+        Thread(Runnable {
+            val res = Engine.bestFromRows(rows, flipped, 3000L)
+            handler.post(Runnable { showHint(tv, frames, res, sqf, top, prefix) })
+        }).start()
+    }
+
+    private fun showHint(
+        tv: TextView, frames: List<RectF>, res: Engine.Hint?,
+        sq: Float, top: Float, prefix: String
+    ) {
+        busy = false
+        if (view == null) return
+        if (res == null) {
+            tv.text = prefix + "❓ ما لقيتش حركة\nجرب تضغط مرة أخرى"
+            return
+        }
+        val from = RectF(
+            res.fc * sq, top + res.fr * sq,
+            (res.fc + 1) * sq, top + (res.fr + 1) * sq
+        )
+        val to = RectF(
+            res.tc * sq, top + res.tr * sq,
+            (res.tc + 1) * sq, top + (res.tr + 1) * sq
+        )
+        hint?.setData(frames, from, to)
+        tv.text = prefix + "♞ " + res.name
     }
 
     override fun onDestroy() {
         view?.let { wm?.removeView(it) }
+        hint?.let { wm?.removeView(it) }
         view = null
+        hint = null
         vd?.release()
         reader?.close()
         projection?.stop()
